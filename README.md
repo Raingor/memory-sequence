@@ -28,3 +28,5 @@ npm run test:browser
 - 小熊播放序列后，按相同顺序点按；整轮正确进入下一轮。
 - 点错可重试本轮，也可以重新开始。
 - 最佳轮次保存在浏览器本地。
+
+线上地址：<https://raingor.github.io/memory-sequence/>
