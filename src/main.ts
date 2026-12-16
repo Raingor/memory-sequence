@@ -1,5 +1,6 @@
 import './style.css';
 import { icon } from './icons';
+import { awardGamePoints, mountPointsPanel } from './points';
 import { challengeKey, dailySequence, milestones, utc8DateKey, type PracticeMode } from './challenges';
 import {
   appendTone,
@@ -143,6 +144,8 @@ app.innerHTML = `
     <p id="announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
 `;
+mountPointsPanel('memory-sequence');
+let completedRoundId = 0;
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const game = $('#game');
@@ -458,6 +461,7 @@ function handlePad(tone: Tone): void {
   state.wrongTone = null;
 
   if (result === 'correct') {
+    awardGamePoints('memory-sequence', String(++completedRoundId));
     state.best = Math.max(state.best, state.round);
     saveBest(state.best);
     state.phase = 'clear';
