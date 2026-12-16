@@ -1,5 +1,6 @@
 import './style.css';
 import { icon } from './icons';
+import { challengeKey, dailySequence, milestones, utc8DateKey, type PracticeMode } from './challenges';
 import {
   appendTone,
   BEST_KEY,
@@ -81,6 +82,9 @@ app.innerHTML = `
           <span class="sequence-progress" id="progress">0 / 0</span>
         </div>
 
+        <label class="challenge-picker">练习方式 <select id="mode"><option value="classic">经典音序</option><option value="daily">每日固定音序</option><option value="visual">静音视觉练习</option></select></label>
+        <p class="key-hint" id="challengeDay"></p>
+        <p class="milestones" id="milestones" aria-label="阶段徽章"></p>
         <div class="game-actions">
           <button class="primary-button" id="start" type="button"><span>开始游戏</span>${icon('ear')}</button>
           <button class="secondary-button" id="retry" type="button" hidden>重试本轮</button>
@@ -149,10 +153,12 @@ const restartButton = $<HTMLButtonElement>('#restart');
 const soundButton = $<HTMLButtonElement>('#sound');
 const bearImg = $<HTMLImageElement>('#bearImg');
 const announcement = $('#announcement');
+let practiceMode: PracticeMode = 'classic';
+let challengeDay = utc8DateKey();
 
 const readBest = (): number => {
   try {
-    return parseBest(localStorage.getItem(BEST_KEY));
+    return parseBest(localStorage.getItem(challengeKey(BEST_KEY, practiceMode, challengeDay)));
   } catch {
     return 0;
   }
@@ -168,7 +174,7 @@ const readSound = (): boolean => {
 
 const saveBest = (best: number) => {
   try {
-    localStorage.setItem(BEST_KEY, serializeBest(best));
+    localStorage.setItem(challengeKey(BEST_KEY, practiceMode, challengeDay), serializeBest(best));
   } catch {
     // The game remains playable when storage is unavailable.
   }
@@ -275,6 +281,8 @@ function render(): void {
   $('#bestBig').textContent = String(state.best);
   $('#bestNote').textContent = state.best > 0 ? `已经连续接住 ${state.best} 轮，下一次再长一格。` : '通过第一轮，就会留下记录。';
   $('#mistakes').textContent = String(state.mistakes);
+  $('#challengeDay').textContent = practiceMode === 'daily' ? `${challengeDay} · UTC+8 零点更新，同日重开保持相同音序。` : practiceMode === 'visual' ? '仅看亮灯顺序，也可按 1–4 复现；视觉成绩单独保存。' : '每次随机增长，经典纪录独立保存。';
+  $('#milestones').textContent = milestones(state.best).map(badge => `${badge.earned ? '🏅' : '○'} ${badge.round} 轮${badge.earned ? '已获得' : '待解锁'}`).join(' · ');
   $('#statusText').textContent = status.text;
   $('#turnTag').textContent = status.tag;
   $('#bearLine').textContent = bearCopy();
@@ -287,15 +295,17 @@ function render(): void {
   game.dataset.best = String(state.best);
   startButton.hidden = state.phase !== 'idle';
   retryButton.hidden = state.phase !== 'error';
-  soundButton.setAttribute('aria-label', state.muted ? '开启音效' : '关闭音效');
-  soundButton.setAttribute('aria-pressed', String(!state.muted));
-  soundButton.innerHTML = icon(state.muted ? 'muted' : 'sound');
+  const silent = state.muted || practiceMode === 'visual';
+  soundButton.disabled = practiceMode === 'visual';
+  soundButton.setAttribute('aria-label', practiceMode === 'visual' ? '视觉练习保持静音' : silent ? '开启音效' : '关闭音效');
+  soundButton.setAttribute('aria-pressed', String(!silent));
+  soundButton.innerHTML = icon(silent ? 'muted' : 'sound');
   renderDots();
   renderPads();
 }
 
 function ensureAudio(): void {
-  if (state.muted) return;
+  if (state.muted || practiceMode === 'visual') return;
   try {
     audio ??= new AudioContext();
     if (audio.state === 'suspended') void audio.resume();
@@ -305,7 +315,7 @@ function ensureAudio(): void {
 }
 
 function toneAt(frequency: number, delay: number, duration: number, type: OscillatorType = 'sine', volume = 0.06): void {
-  if (state.muted) return;
+  if (state.muted || practiceMode === 'visual') return;
   ensureAudio();
   if (!audio) return;
   try {
@@ -330,6 +340,7 @@ function clearPlaybackTimers(): void {
   playbackTimers.forEach(timer => window.clearTimeout(timer));
   playbackTimers = [];
   window.clearTimeout(nextRoundTimer);
+  if (audio) { void audio.close().catch(() => {}); audio = null; }
 }
 
 function playSequence(): void {
@@ -372,12 +383,14 @@ function playSequence(): void {
 
 function startGame(): void {
   clearPlaybackTimers();
+  challengeDay = utc8DateKey();
+  state.best = readBest();
   state.phase = 'playing';
   state.round = 1;
   state.inputIndex = 0;
   state.mistakes = 0;
   state.wrongTone = null;
-  state.sequence = createSequence(1);
+  state.sequence = practiceMode === 'daily' ? dailySequence(1, challengeDay) : createSequence(1);
   render();
   ensureAudio();
   announce('游戏开始。');
@@ -386,7 +399,7 @@ function startGame(): void {
 
 function nextRound(): void {
   state.round += 1;
-  state.sequence = appendTone(state.sequence);
+  state.sequence = practiceMode === 'daily' ? dailySequence(state.round, challengeDay) : appendTone(state.sequence);
   state.inputIndex = 0;
   state.wrongTone = null;
   state.phase = 'playing';
@@ -407,6 +420,8 @@ function retryRound(): void {
 
 function restartGame(): void {
   clearPlaybackTimers();
+  challengeDay = utc8DateKey();
+  state.best = readBest();
   state.phase = 'idle';
   state.round = 1;
   state.sequence = [];
@@ -451,10 +466,10 @@ function handlePad(tone: Tone): void {
     toneAt(523.25, 0, 0.22, 'sine', 0.045);
     toneAt(659.25, 0.1, 0.3, 'sine', 0.04);
     announce(`第 ${state.round} 轮通过，最佳轮次 ${state.best}。`);
-    window.setTimeout(() => {
+    playbackTimers.push(window.setTimeout(() => {
       state.activeTone = null;
       render();
-    }, 420);
+    }, 420));
     nextRoundTimer = window.setTimeout(nextRound, 1150);
     return;
   }
@@ -463,6 +478,11 @@ function handlePad(tone: Tone): void {
   announce(`已点 ${state.inputIndex} 个音，共 ${state.sequence.length} 个。`);
 }
 
+$('#mode').addEventListener('change', event => {
+  const value = (event.target as HTMLSelectElement).value;
+  practiceMode = value === 'daily' || value === 'visual' ? value : 'classic';
+  restartGame();
+});
 startButton.addEventListener('click', startGame);
 retryButton.addEventListener('click', retryRound);
 restartButton.addEventListener('click', restartGame);
